@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth'
-import { addDoc, collection, deleteDoc, doc, onSnapshot, updateDoc, writeBatch } from 'firebase/firestore'
+import { addDoc, arrayRemove, arrayUnion, collection, deleteDoc, doc, onSnapshot, updateDoc, writeBatch } from 'firebase/firestore'
 import { auth, db, provider, PEOPLE } from './firebase.js'
 import { move, applySubset, between, dueInfo, isoDay } from './logic.js'
 
@@ -12,6 +12,21 @@ const readLocal = () => {
   } catch { return null }
 }
 const EMAILS = Object.keys(PEOPLE)
+const TAG_COLORS = ['gray', 'blue', 'green', 'amber', 'red', 'purple']
+// Fixed ids so both of you clicking "add suggested" at once can't create duplicates.
+const SUGGESTED_TAGS = [['going', 'Going', 'green'], ['paused', 'Paused', 'gray'], ['stuck', 'Stuck', 'red'], ['delayed', 'Delayed', 'amber']]
+
+// The URL hash is the source of truth for navigation, so the phone's back button works.
+function useHash() {
+  const [hash, setHash] = useState(location.hash.slice(1))
+  useEffect(() => {
+    const on = () => setHash(location.hash.slice(1))
+    addEventListener('hashchange', on)
+    return () => removeEventListener('hashchange', on)
+  }, [])
+  return hash
+}
+const go = hash => { location.hash = hash }
 const PRIORITIES = ['No priority', 'Low', 'Medium', 'High']
 const SORTS = {
   manual: null,
@@ -31,6 +46,9 @@ const ICONS = {
   pencil: 'M4 20h4L19 9l-4-4L4 16v4zM14 6l4 4',
   user: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0',
   logout: 'M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 17l-5-5 5-5M5 12h11',
+  back: 'M15 18l-6-6 6-6',
+  next: 'M9 18l6-6-6-6',
+  tag: 'M3 12V4a1 1 0 0 1 1-1h8l9 9-9 9-9-9zM8 8h.01',
 }
 const Icon = ({ name, size = 16 }) => (
   <svg className={`ic ic-${name}`} viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor"
@@ -163,6 +181,41 @@ function Item({ item, tag, onEdit, onDelete, drag = {}, children }) {
   )
 }
 
+const Ring = ({ pct }) => <span className="ring" style={{ '--pct': pct }}><span>{pct}%</span></span>
+const TagChip = ({ tag }) => <span className={`ptag c-${tag.color}`}>{tag.name}</span>
+
+function TagManager({ tags, onAdd, onEdit, onDelete, onSuggest, onClose }) {
+  return (
+    <div className="card tag-manager">
+      <div className="section-head">
+        <h3>Manage tags</h3>
+        <button className="icon" onClick={onClose} aria-label="Close tag manager"><Icon name="x" /></button>
+      </div>
+      {!tags.length && <p className="muted">No tags yet. <button className="link" onClick={onSuggest}>Add Going, Paused, Stuck and Delayed</button></p>}
+      <ul className="tag-rows">
+        {tags.map(t => (
+          <li key={t.id}>
+            <select className={`ptag c-${t.color}`} value={t.color} onChange={e => onEdit(t, { color: e.target.value })} aria-label={`Colour of ${t.name}`}>
+              {TAG_COLORS.map(c => <option key={c} value={c}>{c}</option>)}
+            </select>
+            {/* keyed on the name so a rename by the other person refreshes the field */}
+            <input key={t.name} defaultValue={t.name} aria-label={`Rename ${t.name}`}
+              onKeyDown={e => { if (e.key === 'Enter') e.target.blur(); if (e.key === 'Escape') { e.target.value = t.name; e.target.blur() } }}
+              onBlur={e => {
+                const name = e.target.value.trim()
+                if (!name) e.target.value = t.name
+                else if (name !== t.name) onEdit(t, { name })
+              }} />
+            <button className="icon danger" aria-label={`Delete tag ${t.name}`}
+              onClick={() => confirm(`Delete the "${t.name}" tag? It will be removed from every project.`) && onDelete(t)}><Icon name="x" /></button>
+          </li>
+        ))}
+      </ul>
+      <AddForm placeholder="New tag…" onAdd={onAdd} />
+    </div>
+  )
+}
+
 function useCollection(name, onError) {
   const [docs, setDocs] = useState(null)
   useEffect(() => onSnapshot(collection(db, name),
@@ -201,7 +254,11 @@ export default function App() {
 }
 
 function Board({ user }) {
-  const [view, setView] = useState(() => location.hash === '#projects' ? 'projects' : 'todos')
+  const hash = useHash()
+  const view = hash.startsWith('project') ? 'projects' : 'todos'
+  const openId = hash.startsWith('project/') ? hash.slice('project/'.length) : null
+  const [projectQuery, setProjectQuery] = useState('')
+  const [showTags, setShowTags] = useState(false)
   const [status, setStatus] = useState('all')
   const [who, setWho] = useState('all')
   const [query, setQuery] = useState('')
@@ -215,7 +272,7 @@ function Board({ user }) {
   const todosRaw = useCollection('todos', fail)
   const projectsRaw = useCollection('projects', fail)
   const stepsRaw = useCollection('steps', fail)
-  useEffect(() => { location.hash = view }, [view])
+  const tagsRaw = useCollection('tags', fail)
 
   const me = user.email
   const other = EMAILS.find(e => e !== me)
@@ -287,7 +344,31 @@ function Board({ user }) {
   const active = status === 'done' ? [] : shown.filter(t => !t.done)
   const completed = status === 'active' ? [] : shown.filter(t => t.done)
   const filtering = q || status !== 'all' || who !== 'all'
-  const loading = !todosRaw || !projectsRaw || !stepsRaw
+  const loading = !todosRaw || !projectsRaw || !stepsRaw || !tagsRaw
+
+  const tags = [...(tagsRaw ?? [])].sort((a, b) => a.name.localeCompare(b.name))
+  const tagManager = showTags && (
+    <TagManager tags={tags} onClose={() => setShowTags(false)}
+      onAdd={name => add('tags', { name, color: TAG_COLORS[(tags.length + 1) % TAG_COLORS.length] })}
+      onEdit={patch}
+      onSuggest={() => commit(b => SUGGESTED_TAGS.forEach(([id, name, color]) => b.set(doc(db, 'tags', id), { name, color })))}
+      onDelete={t => commit(b => {
+        b.delete(doc(db, 'tags', t.id))
+        projects.filter(p => p.tags?.includes(t.id)).forEach(p => b.update(doc(db, 'projects', p.id), { tags: arrayRemove(t.id) }))
+      })} />
+  )
+  const pq = projectQuery.trim().toLowerCase()
+  const stepMatches = s => [s.text, s.desc].some(x => x?.toLowerCase().includes(pq))
+  const projectInfo = p => {
+    const own = steps.filter(s => s.projectId === p.id)
+    const done = own.filter(s => s.done).length
+    return { own, done, pct: own.length ? Math.round(done / own.length * 100) : 0, tags: tags.filter(t => p.tags?.includes(t.id)) }
+  }
+  const openProject = projects.find(p => p.id === openId)
+  const deleteProject = (p, own) => confirm(`Delete "${p.name}" and its steps?`) && commit(b => {
+    b.delete(doc(db, 'projects', p.id))
+    own.forEach(s => b.delete(doc(db, 'steps', s.id)))
+  }, () => go('projects'))
 
   const renderTodos = (items, cls = '') => {
     const props = sort === 'manual' ? dnd(items.map(t => t.id), reorder(allTodos, items, 'listOrder')) : () => ({})
@@ -307,10 +388,10 @@ function Board({ user }) {
           <h1>Tasks &amp; Projects</h1>
         </div>
         <nav>
-          <button className={view === 'todos' ? 'active' : ''} onClick={() => setView('todos')}>
+          <button className={view === 'todos' ? 'active' : ''} onClick={() => go('todos')}>
             <Icon name="check" /> To-do <span className="count">{openCount}</span>
           </button>
-          <button className={view === 'projects' ? 'active' : ''} onClick={() => setView('projects')}>
+          <button className={view === 'projects' ? 'active' : ''} onClick={() => go('projects')}>
             <Icon name="folder" /> Projects <span className="count">{projects.length}</span>
           </button>
         </nav>
@@ -391,46 +472,94 @@ function Board({ user }) {
             )}
           </section>
         ) : (
+          openProject ? (() => {
+            const p = openProject
+            const { own, done, pct } = projectInfo(p)
+            const props = dnd(own.map(s => s.id), reorder(own, own, 'order'))
+            return (
+              <section>
+                <button className="back" onClick={() => go('projects')}><Icon name="back" /> All projects</button>
+                {tagManager}
+                <article className="card">
+                  <div className="card-head">
+                    <Ring pct={pct} />
+                    <div>
+                      <h2>{p.name}</h2>
+                      <span className="muted">{done} of {own.length} steps</span>
+                    </div>
+                    <button className="icon danger" aria-label={`Delete project ${p.name}`} onClick={() => deleteProject(p, own)}><Icon name="x" /></button>
+                  </div>
+                  <div className="tag-picker" role="group" aria-label="Project tags">
+                    {tags.map(t => {
+                      const on = !!p.tags?.includes(t.id)
+                      return (
+                        <button key={t.id} className={`ptag c-${t.color} ${on ? 'on' : 'off'}`} aria-pressed={on}
+                          onClick={() => patch(p, { tags: on ? arrayRemove(t.id) : arrayUnion(t.id) })}>{t.name}</button>
+                      )
+                    })}
+                    <button className="link" onClick={() => setShowTags(v => !v)}><Icon name="tag" size={13} /> {tags.length ? 'Manage tags' : 'Create tags'}</button>
+                  </div>
+                  <ul className="list">
+                    {own.map(s => (
+                      <Item key={s.id} item={s} drag={props(s.id)} onEdit={data => patch(s, data)} onDelete={() => remove(s)}>
+                        <button className={`chip pill ${s.todo ? 'on' : ''}`} aria-pressed={!!s.todo}
+                          onClick={() => patch(s, s.todo ? { todo: false } : { todo: true, listOrder: Date.now() })}>
+                          <Icon name={s.todo ? 'check' : 'plus'} size={12} /> {s.todo ? 'In to-do' : 'To-do'}
+                        </button>
+                      </Item>
+                    ))}
+                  </ul>
+                  <AddForm withMeta placeholder="Add step…" onAdd={(text, meta) =>
+                    add('steps', { projectId: p.id, text, desc: '', done: false, todo: false, ...meta, order: Date.now(), listOrder: 0 })} />
+                </article>
+              </section>
+            )
+          })() : (
           <section>
-            <AddForm placeholder="New project…" onAdd={name => add('projects', { name, order: Date.now() })} />
+            <AddForm placeholder="New project…" onAdd={name => add('projects', { name, order: Date.now(), tags: [] })} />
+            <div className="toolbar">
+              <label className="search">
+                <Icon name="search" />
+                <input type="search" value={projectQuery} onChange={e => setProjectQuery(e.target.value)}
+                  placeholder="Search projects and steps…" aria-label="Search projects and steps" />
+              </label>
+              <button className="ghost" onClick={() => setShowTags(v => !v)} aria-expanded={showTags}><Icon name="tag" size={14} /> Tags</button>
+            </div>
+            {tagManager}
             {!projects.length && <p className="empty">No projects yet. Create one above.</p>}
             <div className="grid">
               {projects.map(p => {
-                const own = steps.filter(s => s.projectId === p.id)
-                const done = own.filter(s => s.done).length
-                const pct = own.length ? Math.round(done / own.length * 100) : 0
-                const props = dnd(own.map(s => s.id), reorder(own, own, 'order'))
+                const { own, done, pct, tags: ptags } = projectInfo(p)
+                const hits = pq ? own.filter(stepMatches) : []
+                if (pq && !p.name.toLowerCase().includes(pq) && !hits.length) return null
+                // Preview: matching steps while searching, otherwise the next open ones.
+                const preview = (hits.length ? hits : own.filter(s => !s.done).concat(own.filter(s => s.done))).slice(0, 2)
                 return (
-                  <article key={p.id} className="card">
+                  <article key={p.id} className="card project-card" onClick={() => go(`project/${p.id}`)}>
                     <div className="card-head">
-                      <span className="ring" style={{ '--pct': pct }}><span>{pct}%</span></span>
+                      <Ring pct={pct} />
                       <div>
-                        <h2>{p.name}</h2>
+                        <h2><button className="card-open" onClick={e => { e.stopPropagation(); go(`project/${p.id}`) }}>{p.name}</button></h2>
                         <span className="muted">{done} of {own.length} steps</span>
                       </div>
-                      <button className="icon" aria-label={`Delete project ${p.name}`}
-                        onClick={() => confirm(`Delete "${p.name}" and its steps?`) && commit(b => {
-                          b.delete(doc(db, 'projects', p.id))
-                          own.forEach(s => b.delete(doc(db, 'steps', s.id)))
-                        })}><Icon name="x" /></button>
+                      <Icon name="next" />
                     </div>
-                    <ul className="list">
-                      {own.map(s => (
-                        <Item key={s.id} item={s} drag={props(s.id)} onEdit={data => patch(s, data)} onDelete={() => remove(s)}>
-                          <button className={`chip pill ${s.todo ? 'on' : ''}`} aria-pressed={!!s.todo}
-                            onClick={() => patch(s, s.todo ? { todo: false } : { todo: true, listOrder: Date.now() })}>
-                            <Icon name={s.todo ? 'check' : 'plus'} size={12} /> {s.todo ? 'In to-do' : 'To-do'}
-                          </button>
-                        </Item>
-                      ))}
-                    </ul>
-                    <AddForm withMeta placeholder="Add step…" onAdd={(text, meta) =>
-                      add('steps', { projectId: p.id, text, desc: '', done: false, todo: false, ...meta, order: Date.now(), listOrder: 0 })} />
+                    {ptags.length > 0 && <div className="tag-row">{ptags.map(t => <TagChip key={t.id} tag={t} />)}</div>}
+                    {preview.length > 0 && (
+                      <ul className="preview">
+                        {preview.map(s => <li key={s.id} className={s.done ? 'done' : ''}><span className="dot" />{s.text}</li>)}
+                      </ul>
+                    )}
+                    {own.length > preview.length && <p className="more">+{own.length - preview.length} more</p>}
                   </article>
                 )
               })}
             </div>
+            {pq && projects.length > 0 && !projects.some(p => p.name.toLowerCase().includes(pq) || projectInfo(p).own.some(stepMatches)) && (
+              <p className="empty">No projects or steps match “{projectQuery.trim()}”.</p>
+            )}
           </section>
+          )
         )}
       </main>
     </div>
