@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth'
 import { addDoc, arrayRemove, arrayUnion, collection, deleteDoc, doc, onSnapshot, updateDoc, writeBatch } from 'firebase/firestore'
 import { auth, db, provider, PEOPLE } from './firebase.js'
@@ -81,17 +81,19 @@ function AssigneeChip({ value = '', onChange }) {
 }
 
 function DueChip({ due, done, onChange }) {
-  const ref = useRef()
   const { label, cls } = dueInfo(due, done)
+  // Desktop Chrome only opens the calendar via showPicker(); where that's missing, the tap itself opens it.
+  const open = e => { try { e.currentTarget.showPicker(); e.preventDefault() } catch { /* native tap behaviour */ } }
   return (
     <span className={`chip due ${cls}`}>
-      <button type="button" aria-label={due ? `Due ${label}, change date` : 'Set due date'}
-        onClick={() => { try { ref.current.showPicker() } catch { ref.current.focus() } }}>
+      <span className="due-trigger">
         <Icon name="calendar" size={13} /> {label}
-      </button>
+        {/* The real input sits invisibly over the label: iOS only opens its date picker from a direct tap on it. */}
+        <input type="date" className="picker" value={due || ''} aria-label={due ? `Due ${label}, change date` : 'Set due date'}
+          onClick={open} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); open(e) } }}
+          onChange={e => onChange(e.target.value)} />
+      </span>
       {due && <button type="button" className="clear" aria-label="Clear due date" onClick={() => onChange('')}><Icon name="x" size={11} /></button>}
-      <input ref={ref} type="date" className="picker" tabIndex={-1} aria-hidden="true"
-        value={due || ''} onChange={e => onChange(e.target.value)} />
     </span>
   )
 }

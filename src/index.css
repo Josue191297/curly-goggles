@@ -183,7 +183,9 @@ select option { background: var(--surface-solid); color: var(--text); font-weigh
 @media (hover: none) { .chip.unset { opacity: .8; } }
 .chip .clear { opacity: .6; margin-left: 2px; }
 .chip .clear:hover { opacity: 1; }
-.picker { position: absolute; left: 0; bottom: 0; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.due-trigger { position: relative; display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+/* Invisible but tappable; 16px font stops iOS from zooming the page when it opens. */
+.picker { position: absolute; inset: 0; width: 100%; height: 100%; min-width: 0; margin: 0; padding: 0; border: 0; opacity: 0; font-size: 16px; cursor: pointer; -webkit-appearance: none; appearance: none; }
 
 .prio.p1 { color: var(--low); background: var(--low-soft); }
 .prio.p2 { color: var(--warn); background: var(--warn-soft); }
