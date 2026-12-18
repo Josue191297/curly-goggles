@@ -524,7 +524,10 @@ function Board({ user }) {
                 return (
                   <li key={p.id}>
                     <button className="project-row" onClick={() => go(`project/${p.id}`)}>
-                      <span className="name">{p.name}</span>
+                      <span className="name">
+                        {p.name}
+                        {tags.filter(t => p.tags?.includes(t.id)).map(t => <span key={t.id} className={`ptag c-${t.color}`}>{t.name}</span>)}
+                      </span>
                       <span className="pct">{pct}%</span>
                       <Icon name="next" />
                     </button>
