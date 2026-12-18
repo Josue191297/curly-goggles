@@ -184,7 +184,6 @@ function Item({ item, tag, onEdit, onDelete, drag = {}, children }) {
 }
 
 const Ring = ({ pct }) => <span className="ring" style={{ '--pct': pct }}><span>{pct}%</span></span>
-const TagChip = ({ tag }) => <span className={`ptag c-${tag.color}`}>{tag.name}</span>
 
 function TagManager({ tags, onAdd, onEdit, onDelete, onSuggest, onClose }) {
   return (
@@ -231,7 +230,7 @@ function SignIn({ user }) {
   const [error, setError] = useState('')
   return (
     <div className="signin">
-      <span className="logo big"><Icon name="check" size={28} /></span>
+      <span className="logo"><Icon name="check" size={28} /></span>
       <h1>Tasks &amp; Projects</h1>
       {user ? <>
         <p className="error">{user.email} doesn&apos;t have access.</p>
@@ -364,7 +363,7 @@ function Board({ user }) {
   const projectInfo = p => {
     const own = steps.filter(s => s.projectId === p.id)
     const done = own.filter(s => s.done).length
-    return { own, done, pct: own.length ? Math.round(done / own.length * 100) : 0, tags: tags.filter(t => p.tags?.includes(t.id)) }
+    return { own, done, pct: own.length ? Math.round(done / own.length * 100) : 0 }
   }
   const openProject = projects.find(p => p.id === openId)
   const deleteProject = (p, own) => confirm(`Delete "${p.name}" and its steps?`) && commit(b => {
@@ -385,18 +384,7 @@ function Board({ user }) {
   return (
     <div className="app">
       <header>
-        <div className="brand">
-          <span className="logo"><Icon name="check" size={18} /></span>
-          <h1>Tasks &amp; Projects</h1>
-        </div>
-        <nav>
-          <button className={view === 'todos' ? 'active' : ''} onClick={() => go('todos')}>
-            <Icon name="check" /> To-do <span className="count">{openCount}</span>
-          </button>
-          <button className={view === 'projects' ? 'active' : ''} onClick={() => go('projects')}>
-            <Icon name="folder" /> Projects <span className="count">{projects.length}</span>
-          </button>
-        </nav>
+        <h1>{view === 'todos' ? 'Tasks' : 'Projects'}</h1>
         <div className="me" title={me}>
           <Avatar email={me} />
           <button className="icon" onClick={() => signOut(auth)} aria-label="Sign out" title="Sign out"><Icon name="logout" /></button>
@@ -529,34 +517,21 @@ function Board({ user }) {
             </div>
             {tagManager}
             {!projects.length && <p className="empty">No projects yet. Create one above.</p>}
-            <div className="grid">
+            <ul className="project-list">
               {projects.map(p => {
-                const { own, done, pct, tags: ptags } = projectInfo(p)
-                const hits = pq ? own.filter(stepMatches) : []
-                if (pq && !p.name.toLowerCase().includes(pq) && !hits.length) return null
-                // Preview: matching steps while searching, otherwise the next open ones.
-                const preview = (hits.length ? hits : own.filter(s => !s.done).concat(own.filter(s => s.done))).slice(0, 2)
+                const { own, pct } = projectInfo(p)
+                if (pq && !p.name.toLowerCase().includes(pq) && !own.some(stepMatches)) return null
                 return (
-                  <article key={p.id} className="card project-card" onClick={() => go(`project/${p.id}`)}>
-                    <div className="card-head">
-                      <Ring pct={pct} />
-                      <div>
-                        <h2><button className="card-open" onClick={e => { e.stopPropagation(); go(`project/${p.id}`) }}>{p.name}</button></h2>
-                        <span className="muted">{done} of {own.length} steps</span>
-                      </div>
+                  <li key={p.id}>
+                    <button className="project-row" onClick={() => go(`project/${p.id}`)}>
+                      <span className="name">{p.name}</span>
+                      <span className="pct">{pct}%</span>
                       <Icon name="next" />
-                    </div>
-                    {ptags.length > 0 && <div className="tag-row">{ptags.map(t => <TagChip key={t.id} tag={t} />)}</div>}
-                    {preview.length > 0 && (
-                      <ul className="preview">
-                        {preview.map(s => <li key={s.id} className={s.done ? 'done' : ''}><span className="dot" />{s.text}</li>)}
-                      </ul>
-                    )}
-                    {own.length > preview.length && <p className="more">+{own.length - preview.length} more</p>}
-                  </article>
+                    </button>
+                  </li>
                 )
               })}
-            </div>
+            </ul>
             {pq && projects.length > 0 && !projects.some(p => p.name.toLowerCase().includes(pq) || projectInfo(p).own.some(stepMatches)) && (
               <p className="empty">No projects or steps match “{projectQuery.trim()}”.</p>
             )}
@@ -564,6 +539,14 @@ function Board({ user }) {
           )
         )}
       </main>
+
+      <nav className="tabbar">
+        {[['todos', 'check', 'Tasks'], ['projects', 'folder', 'Projects']].map(([v, icon, label]) => (
+          <button key={v} className={view === v ? 'active' : ''} aria-current={view === v ? 'page' : undefined} onClick={() => go(v)}>
+            <Icon name={icon} size={20} /><span>{label}</span>
+          </button>
+        ))}
+      </nav>
     </div>
   )
 }
