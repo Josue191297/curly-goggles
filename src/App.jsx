@@ -518,11 +518,20 @@ function Board({ user }) {
             {tagManager}
             {!projects.length && <p className="empty">No projects yet. Create one above.</p>}
             <ul className="project-list">
-              {projects.map(p => {
-                const { own, pct } = projectInfo(p)
-                if (pq && !p.name.toLowerCase().includes(pq) && !own.some(stepMatches)) return null
+              {(() => {
+                const visible = projects.filter(p => !pq || p.name.toLowerCase().includes(pq) || projectInfo(p).own.some(stepMatches))
+                const props = dnd(visible.map(p => p.id), reorder(projects, visible, 'order'))
+                return visible.map(p => {
+                const { pct } = projectInfo(p)
+                const { onMoveKey, className, ...dragProps } = props(p.id)
                 return (
-                  <li key={p.id}>
+                  <li key={p.id} className={className} {...dragProps}>
+                    <button className="grip" data-grip={p.id} aria-label={`Reorder "${p.name}" with arrow keys`}
+                      onKeyDown={e => {
+                        if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return
+                        e.preventDefault()
+                        onMoveKey(e.key === 'ArrowUp' ? -1 : 1)
+                      }}><Icon name="grip" /></button>
                     <button className="project-row" onClick={() => go(`project/${p.id}`)}>
                       <span className="name">
                         {p.name}
@@ -533,7 +542,8 @@ function Board({ user }) {
                     </button>
                   </li>
                 )
-              })}
+                })
+              })()}
             </ul>
             {pq && projects.length > 0 && !projects.some(p => p.name.toLowerCase().includes(pq) || projectInfo(p).own.some(stepMatches)) && (
               <p className="empty">No projects or steps match “{projectQuery.trim()}”.</p>
